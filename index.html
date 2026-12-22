@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tracking Pallet PT ASI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+  <div class="max-w-4xl mx-auto p-4 space-y-4">
+
+    <!-- Header -->
+    <header class="bg-white rounded-xl shadow-sm p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-slate-900">Tracking Pallet PT ASI</h1>
+        <p class="text-xs text-slate-500">Sirkulasi In-House (Gudang) &harr; Customer</p>
+      </div>
+      <nav class="flex gap-1 bg-slate-100 p-1 rounded-lg text-sm font-medium">
+        <button data-tab="scan" onclick="bukaTab('scan')" class="tab-btn px-3 py-1.5 rounded-md bg-white shadow text-slate-900">Scan</button>
+        <button data-tab="ringkasan" onclick="bukaTab('ringkasan')" class="tab-btn px-3 py-1.5 rounded-md text-slate-600">Ringkasan</button>
+        <button data-tab="kelola" onclick="bukaTab('kelola')" class="tab-btn px-3 py-1.5 rounded-md text-slate-600">Kelola</button>
+      </nav>
+    </header>
+
+    <!-- Peringatan Konfigurasi -->
+    <div id="cfgAlert" class="hidden bg-amber-50 border border-amber-300 text-amber-900 text-sm rounded-xl p-3">
+      Isi dulu <strong>SUPABASE_URL</strong> dan <strong>SUPABASE_KEY</strong> di bagian paling bawah file <code>index.html</code>.
+    </div>
+
+    <!-- ============ TAB 1: SCAN ============ -->
+    <section id="tab-scan" class="space-y-4">
+      <div class="bg-white rounded-xl shadow-sm p-4 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Jenis Transaksi</label>
+            <select id="jenis" onchange="ubahJenis()" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white">
+              <option value="GATE_OUT">GATE-OUT (Keluar ke Customer)</option>
+              <option value="GATE_IN">GATE-IN (Kembali ke Gudang)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Tujuan Customer</label>
+            <select id="customer" class="w-full border border-slate-300 rounded-lg p-2.5 text-sm bg-white"></select>
+            <p id="hintGateIn" class="hidden text-[11px] text-emerald-700 mt-1">Customer asal tercatat otomatis saat GATE-IN.</p>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">ID Pallet (Scan Barcode / QR atau Ketik Manual)</label>
+          <div class="flex gap-2">
+            <input id="palletId" type="text" autocomplete="off"
+                   placeholder="Contoh: BS-C-0001"
+                   class="flex-1 border border-slate-300 rounded-lg p-2.5 text-sm uppercase"
+                   onkeydown="if(event.key==='Enter') simpanTransaksi()" />
+            <button onclick="simpanTransaksi()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 rounded-lg text-sm font-semibold">
+              Simpan
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="btnKamera" onclick="toggleKamera()" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg text-xs font-medium">
+            Buka Kamera QR
+          </button>
+          <span class="text-xs text-slate-400">Untuk kamera HP, akses lewat Live Server (localhost) atau GitHub Pages (HTTPS).</span>
+        </div>
+
+        <div id="qrReader" class="hidden rounded-lg overflow-hidden border border-slate-200 max-w-sm mx-auto"></div>
+
+        <div id="statusMsg" class="hidden rounded-lg p-3 text-sm font-medium"></div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm p-4 space-y-2">
+        <h2 class="text-sm font-semibold text-slate-700">10 Scan Terakhir (Sesi Ini)</h2>
+        <div id="logSesi" class="text-xs text-slate-500 space-y-1">
+          <p class="italic">Belum ada transaksi pada sesi ini.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TAB 2: RINGKASAN ============ -->
+    <section id="tab-ringkasan" class="hidden space-y-4">
+      <!-- KPI -->
+      <div class="grid grid-cols-3 gap-3">
+        <div class="bg-white rounded-xl shadow-sm p-4 text-center">
+          <div class="text-xs text-slate-500">Total Aktif</div>
+          <div id="kpiTotal" class="text-2xl font-bold text-slate-900 mt-1">-</div>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-4 text-center">
+          <div class="text-xs text-slate-500">In-House (Gudang)</div>
+          <div id="kpiGudang" class="text-2xl font-bold text-emerald-600 mt-1">-</div>
+        </div>
+        <div class="bg-white rounded-xl shadow-sm p-4 text-center">
+          <div class="text-xs text-slate-500">Di Customer</div>
+          <div id="kpiCust" class="text-2xl font-bold text-amber-600 mt-1">-</div>
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button onclick="muatRingkasan()" class="bg-white border border-slate-300 hover:bg-slate-50 px-3 py-1.5 rounded-lg text-xs font-medium">
+          Muat Ulang Data
+        </button>
+      </div>
+
+      <!-- Saldo per Customer -->
+      <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
+        <h2 class="text-sm font-semibold text-slate-700">Saldo Pallet di Customer</h2>
+        <div id="wrapCust" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm"></div>
+      </div>
+
+      <!-- Rekap per Tipe dengan Filter -->
+      <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h2 class="text-sm font-semibold text-slate-700">Rekap Posisi per Tipe</h2>
+          <div class="flex gap-2">
+            <select id="filterWadah" onchange="renderTabelTipe()" class="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
+              <option value="SEMUA">Semua Kategori</option>
+              <option value="Palet Besi">Palet Besi</option>
+              <option value="Pallet Box">Pallet Box</option>
+            </select>
+            <input id="cariTipe" type="text" oninput="renderTabelTipe()" placeholder="Cari tipe..."
+                   class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-36" />
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-slate-50 text-slate-600 border-b">
+              <tr>
+                <th class="p-2">Kategori</th>
+                <th class="p-2">Tipe</th>
+                <th class="p-2 text-right">Total</th>
+                <th class="p-2 text-right">In-House</th>
+                <th class="p-2 text-right">Customer</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyTipe" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Daftar Unit di Customer (Indikator Durasi) -->
+      <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h2 class="text-sm font-semibold text-slate-700">Unit Sedang di Luar (Maks. 200 Terlama)</h2>
+          <select id="filterCustLuar" onchange="muatUnitLuar()" class="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white">
+            <option value="SEMUA">Semua Customer</option>
+          </select>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-slate-50 text-slate-600 border-b">
+              <tr>
+                <th class="p-2">ID Pallet</th>
+                <th class="p-2">Tipe</th>
+                <th class="p-2">Lokasi</th>
+                <th class="p-2 text-right">Durasi di Luar</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyLuar" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TAB 3: KELOLA ============ -->
+    <section id="tab-kelola" class="hidden space-y-4">
+      <div class="bg-white rounded-xl shadow-sm p-4 space-y-3">
+        <h2 class="text-sm font-semibold text-slate-700">Tambah Pallet Baru (Masuk ke Gudang)</h2>
+        <p class="text-xs text-slate-500">Nomor ID otomatis melanjutkan nomor terakhir dari tipe yang sama.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <select id="addWadah" class="border border-slate-300 rounded-lg p-2.5 text-sm bg-white">
+            <option>Palet Besi</option>
+            <option>Pallet Box</option>
+          </select>
+          <input id="addTipe" type="text" placeholder="Tipe (mis. C / D2 / 363 ADM)" class="border border-slate-300 rounded-lg p-2.5 text-sm" />
+          <input id="addQty" type="number" min="1" placeholder="Jumlah unit" class="border border-slate-300 rounded-lg p-2.5 text-sm" />
+        </div>
+        <button onclick="tambahPallet()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+          + Tambah ke Gudang
+        </button>
+        <p id="kelolaMsg" class="text-sm"></p>
+      </div>
+
+      <div class="bg-white border border-rose-200 rounded-xl shadow-sm p-4 space-y-3">
+        <h2 class="text-sm font-semibold text-rose-700">Reset Posisi Awal</h2>
+        <p class="text-xs text-slate-600">Mengembalikan status <strong>seluruh pallet</strong> ke posisi <code>GUDANG</code> (In-House). Riwayat transaksi tetap aman.</p>
+        <button onclick="resetGudang()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-sm font-medium">
+          Reset Semua ke Gudang ASI
+        </button>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // ====== GANTI 2 BARIS INI DARI SUPABASE > PROJECT SETTINGS > API ======
+    const SUPABASE_URL = 'https://huuydqfigvcagnxzgrrn.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_eHjnx5nPg53HM7o2aigHaQ_FOP0c_QE';
+
+    // Daftar customer (tinggal tambah di sini jika ada tujuan baru)
+    const DAFTAR_CUSTOMER = [
+      'ADM Plant 1', 'ADM Plant 4', 'ADM Plant 5',
+      'TMMIN', 'GAYA MOTOR', 'HMMI', 'HPM', 'MKM'
+    ];
+
+    const configSiap = SUPABASE_URL.startsWith('https://') && !SUPABASE_KEY.includes('ISI_');
+    const sb = configSiap ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+    if (!configSiap) document.getElementById('cfgAlert').classList.remove('hidden');
+
+    let dataRekapTipe = [];
+    let html5Qr = null;
+    let lastScanId = '';
+    let lastScanTime = 0;
+    const logRiwayat = [];
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+      ));
+    }
+
+    function isiDropdownCustomer() {
+      const sel = document.getElementById('customer');
+      const flt = document.getElementById('filterCustLuar');
+      sel.innerHTML = DAFTAR_CUSTOMER.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      flt.innerHTML = '<option value="SEMUA">Semua Customer</option>' +
+        DAFTAR_CUSTOMER.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    }
+
+    function ubahJenis() {
+      const isIn = document.getElementById('jenis').value === 'GATE_IN';
+      const cust = document.getElementById('customer');
+      cust.disabled = isIn;
+      cust.classList.toggle('opacity-50', isIn);
+      document.getElementById('hintGateIn').classList.toggle('hidden', !isIn);
+    }
+
+    async function bukaTab(nama) {
+      if (nama !== 'scan' && html5Qr) await stopKamera();
+      ['scan', 'ringkasan', 'kelola'].forEach(t => {
+        document.getElementById('tab-' + t).classList.toggle('hidden', t !== nama);
+      });
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const aktif = btn.dataset.tab === nama;
+        btn.className = aktif
+          ? 'tab-btn px-3 py-1.5 rounded-md bg-white shadow text-slate-900'
+          : 'tab-btn px-3 py-1.5 rounded-md text-slate-600';
+      });
+      if (nama === 'ringkasan') muatRingkasan();
+    }
+
+    function tampilStatus(teks, ok) {
+      const el = document.getElementById('statusMsg');
+      el.textContent = teks;
+      el.className = ok
+        ? 'rounded-lg p-3 text-sm font-medium bg-emerald-50 text-emerald-800 border border-emerald-200'
+        : 'rounded-lg p-3 text-sm font-medium bg-rose-50 text-rose-800 border border-rose-200';
+    }
+
+    function tambahLog(teks, ok) {
+      const waktu = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      logRiwayat.unshift({ waktu, teks, ok });
+      if (logRiwayat.length > 10) logRiwayat.pop();
+      document.getElementById('logSesi').innerHTML = logRiwayat.map(item =>
+        `<div class="flex justify-between gap-2 border-b border-slate-100 pb-1 ${item.ok ? 'text-emerald-700' : 'text-rose-600'}">
+           <span>${esc(item.teks)}</span><span class="text-slate-400 shrink-0">${esc(item.waktu)}</span>
+         </div>`
+      ).join('');
+    }
+
+    async function simpanTransaksi() {
+      if (!sb) return tampilStatus('Konfigurasi Supabase belum diisi.', false);
+      const input = document.getElementById('palletId');
+      const id = input.value.trim().toUpperCase();
+      const jenis = document.getElementById('jenis').value;
+      const cust = document.getElementById('customer').value;
+      if (!id) return;
+
+      const { data, error } = await sb.rpc('catat_transaksi_pallet', {
+        p_pallet_id: id,
+        p_jenis: jenis,
+        p_customer: jenis === 'GATE_OUT' ? cust : null
+      });
+
+      if (error) {
+        tampilStatus('Error: ' + error.message, false);
+        tambahLog(`${id} gagal: ${error.message}`, false);
+        return;
+      }
+
+      if (!data?.ok) {
+        tampilStatus(data?.pesan || 'Transaksi ditolak.', false);
+        tambahLog(data?.pesan || `${id} ditolak`, false);
+        input.select();
+        return;
+      }
+
+      const pesan = `${data.pallet_id}: ${data.dari} → ${data.ke}`;
+      tampilStatus(pesan, true);
+      tambahLog(pesan, true);
+      input.value = '';
+      input.focus();
+    }
+
+    async function toggleKamera() {
+      if (html5Qr) return stopKamera();
+      if (typeof Html5Qrcode === 'undefined') {
+        return tampilStatus('Library kamera belum termuat. Periksa koneksi internet.', false);
+      }
+      const box = document.getElementById('qrReader');
+      box.classList.remove('hidden');
+      try {
+        html5Qr = new Html5Qrcode('qrReader');
+        await html5Qr.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          (decoded) => {
+            const kode = decoded.trim().toUpperCase();
+            if (kode === lastScanId && Date.now() - lastScanTime < 2500) return;
+            lastScanId = kode;
+            lastScanTime = Date.now();
+            document.getElementById('palletId').value = kode;
+            simpanTransaksi();
+          },
+          () => {}
+        );
+        document.getElementById('btnKamera').textContent = 'Tutup Kamera';
+      } catch (err) {
+        html5Qr = null;
+        box.classList.add('hidden');
+        tampilStatus('Kamera tidak bisa dibuka: ' + err, false);
+      }
+    }
+
+    async function stopKamera() {
+      if (!html5Qr) return;
+      try { await html5Qr.stop(); await html5Qr.clear(); } catch (_) {}
+      html5Qr = null;
+      document.getElementById('qrReader').classList.add('hidden');
+      document.getElementById('btnKamera').textContent = 'Buka Kamera QR';
+    }
+
+    async function muatRingkasan() {
+      if (!sb) return;
+      const [totRes, gdgRes, custRes, tipeRes] = await Promise.all([
+        sb.from('master_pallet').select('*', { count: 'exact', head: true }),
+        sb.from('master_pallet').select('*', { count: 'exact', head: true }).eq('status_lokasi', 'GUDANG'),
+        sb.rpc('get_rekap_customer'),
+        sb.rpc('get_rekap_tipe')
+      ]);
+
+      const total = totRes.count ?? 0;
+      const gudang = gdgRes.count ?? 0;
+      document.getElementById('kpiTotal').textContent = total.toLocaleString('id-ID');
+      document.getElementById('kpiGudang').textContent = gudang.toLocaleString('id-ID');
+      document.getElementById('kpiCust').textContent = (total - gudang).toLocaleString('id-ID');
+
+      const wrap = document.getElementById('wrapCust');
+      const custData = custRes.data || [];
+      wrap.innerHTML = custData.length
+        ? custData.map(r =>
+            `<div class="bg-amber-50 border border-amber-200 rounded-lg p-2.5 flex justify-between items-center">
+               <span class="font-medium text-slate-700 truncate">${esc(r.lokasi_customer)}</span>
+               <span class="font-bold text-amber-700 ml-2">${Number(r.total_unit).toLocaleString('id-ID')}</span>
+             </div>`
+          ).join('')
+        : '<p class="text-xs text-slate-500 col-span-full">Semua unit saat ini berada di Gudang ASI (In-House).</p>';
+
+      dataRekapTipe = tipeRes.data || [];
+      renderTabelTipe();
+      muatUnitLuar();
+    }
+
+    function renderTabelTipe() {
+      const wadah = document.getElementById('filterWadah').value;
+      const q = document.getElementById('cariTipe').value.trim().toLowerCase();
+      const rows = dataRekapTipe.filter(r =>
+        (wadah === 'SEMUA' || r.nama_wadah === wadah) &&
+        (!q || r.tipe_pallet.toLowerCase().includes(q))
+      );
+      document.getElementById('tbodyTipe').innerHTML = rows.length
+        ? rows.map(r =>
+            `<tr class="hover:bg-slate-50">
+               <td class="p-2 text-slate-500">${esc(r.nama_wadah)}</td>
+               <td class="p-2 font-medium">${esc(r.tipe_pallet)}</td>
+               <td class="p-2 text-right font-semibold">${Number(r.total_unit).toLocaleString('id-ID')}</td>
+               <td class="p-2 text-right text-emerald-700">${Number(r.di_gudang).toLocaleString('id-ID')}</td>
+               <td class="p-2 text-right text-amber-700">${Number(r.di_customer).toLocaleString('id-ID')}</td>
+             </tr>`
+          ).join('')
+        : '<tr><td colspan="5" class="p-3 text-center text-slate-400">Tidak ada data cocok.</td></tr>';
+    }
+
+    function formatDurasi(iso) {
+      const ms = Date.now() - new Date(iso).getTime();
+      const mnt = Math.max(0, Math.floor(ms / 60000));
+      const hari = Math.floor(mnt / 1440);
+      const jam = Math.floor((mnt % 1440) / 60);
+      if (hari > 0) return `${hari} hari ${jam} jam`;
+      if (jam > 0) return `${jam} jam ${mnt % 60} mnt`;
+      return `${mnt} mnt`;
+    }
+
+    async function muatUnitLuar() {
+      if (!sb) return;
+      const f = document.getElementById('filterCustLuar').value;
+      let query = sb.from('master_pallet')
+        .select('pallet_id, tipe_pallet, status_lokasi, updated_at')
+        .neq('status_lokasi', 'GUDANG')
+        .order('updated_at', { ascending: true })
+        .limit(200);
+      if (f !== 'SEMUA') query = query.eq('status_lokasi', f);
+
+      const { data, error } = await query;
+      const tbody = document.getElementById('tbodyLuar');
+      if (error) {
+        tbody.innerHTML = `<tr><td colspan="4" class="p-3 text-rose-600">${esc(error.message)}</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = (data && data.length)
+        ? data.map(r =>
+            `<tr class="hover:bg-slate-50">
+               <td class="p-2 font-mono font-medium">${esc(r.pallet_id)}</td>
+               <td class="p-2">${esc(r.tipe_pallet)}</td>
+               <td class="p-2">${esc(r.status_lokasi)}</td>
+               <td class="p-2 text-right text-amber-700 font-medium">${esc(formatDurasi(r.updated_at))}</td>
+             </tr>`
+          ).join('')
+        : '<tr><td colspan="4" class="p-3 text-center text-slate-400">Tidak ada unit yang sedang berada di customer.</td></tr>';
+    }
+
+    async function tambahPallet() {
+      if (!sb) return;
+      const p_nama_wadah = document.getElementById('addWadah').value;
+      const p_tipe = document.getElementById('addTipe').value.trim();
+      const p_qty = parseInt(document.getElementById('addQty').value, 10);
+      const msg = document.getElementById('kelolaMsg');
+      if (!p_tipe || !p_qty || p_qty <= 0) {
+        msg.className = 'text-sm text-rose-600';
+        msg.textContent = 'Isi tipe dan jumlah unit (> 0) terlebih dahulu.';
+        return;
+      }
+      const { error } = await sb.rpc('tambah_pallet_massal', { p_nama_wadah, p_tipe, p_qty });
+      if (error) {
+        msg.className = 'text-sm text-rose-600';
+        msg.textContent = 'Gagal: ' + error.message;
+        return;
+      }
+      msg.className = 'text-sm text-emerald-700 font-medium';
+      msg.textContent = `Berhasil menambah ${p_qty} unit (${p_nama_wadah} - ${p_tipe}) ke GUDANG.`;
+      document.getElementById('addTipe').value = '';
+      document.getElementById('addQty').value = '';
+    }
+
+    async function resetGudang() {
+      if (!sb) return;
+      if (!confirm('Yakin reset SEMUA pallet ke posisi GUDANG (In-House)?')) return;
+      if (!confirm('Konfirmasi sekali lagi: semua saldo di customer akan menjadi 0.')) return;
+      const { error } = await sb.rpc('reset_semua_ke_gudang');
+      if (error) return alert('Gagal: ' + error.message);
+      alert('Berhasil reset seluruh pallet ke GUDANG.');
+      muatRingkasan();
+    }
+
+    isiDropdownCustomer();
+  </script>
+</body>
+</html>
